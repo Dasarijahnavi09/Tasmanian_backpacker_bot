@@ -228,7 +228,7 @@ def trip_budget_planner(json_input: str) -> str:
 
         if components:
             total = sum(unit * n_days for _, unit, n_days in components)
-            lines.append(f"----------------------------------\n**Estimated Total: ${total} AUD**")
+            lines.append(f"----------------------------------\n**Min Estimated Total: ${total} AUD**")
         else:
             lines.append("• No explicit per-day prices detected; unable to compute a total.")
 

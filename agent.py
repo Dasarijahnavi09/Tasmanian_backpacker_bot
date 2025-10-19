@@ -153,48 +153,93 @@ def process_query(query: str, session_id: str = "default") -> Dict[str, str]:
     """
     try:
         executor = get_agent_executor(session_id)
-        # Preprocess query for TripBudgetPlanner to guide the agent
+
+        # Preprocess query for TripBudgetPlanner
         input_query = query
-        if any(keyword in query.lower() for keyword in ["trip", "budget", "plan", "cost", "itinerary", "expense"]):
+        if any(k in query.lower() for k in ["trip", "budget", "plan", "cost", "itinerary", "expense"]):
             trip_budget_input = extract_place_and_days(query)
-            # Append guidance to the query to ensure TripBudgetPlanner is used with correct input
             input_query = f"{query}\n\nFor trip planning, use TripBudgetPlanner with input: {trip_budget_input}"
-        
+
         input_dict = {"input": input_query}
         logger.debug(f"Input to executor: {input_dict}")
+
         result: Dict[str, Any] = executor.invoke(
             input_dict,
             config={"configurable": {"session_id": session_id}},
         )
         logger.debug(f"Executor result: {result}")
 
+        # -----------------------------
+        # Extract answer & sources
+        # -----------------------------
         answer = result.get("output", "") or "No answer generated."
-        sources = extract_sources_from_steps(result.get("intermediate_steps", []))
+        steps = result.get("intermediate_steps", [])
 
-        # Fallback to DuckDuckGo if the agent didn't produce something meaningful
-        if not answer or len(answer.strip()) < 10 or "No answer" in answer:
+        # 1️⃣ Detect which tool(s) the agent used
+        used_tools = [s[0].tool for s in steps if s and hasattr(s[0], "tool")]
+        used_tools = list(set(used_tools)) or ["LLM (no tool)"]
+
+        # 2️⃣ Map tool names to human-friendly labels
+        tool_labels = {
+            "RAGTool": "📘 RAG (Backpacker PDFs)",
+            "DuckDuckGoSearch": "🔗 DuckDuckGo (Web results)",
+            "WeatherTool": "🌤 WeatherTool (OpenWeatherMap API)",
+            "WeatherForecast": "🌦 WeatherForecast (Open-Meteo API)",
+            "TripBudgetPlanner": "💰 TripBudgetPlanner (RAG-based)",
+        }
+        readable_tools = [tool_labels.get(t, t) for t in used_tools]
+
+        # 3️⃣ Merge with any inline sources found in the step observations
+        inline_sources = extract_sources_from_steps(steps)
+        combined_sources = (
+            "\n".join(readable_tools)
+            if not inline_sources
+            else f"{', '.join(readable_tools)}\n{inline_sources}"
+        )
+
+        # -----------------------------
+        # Fallback logic if agent failed
+        # -----------------------------
+        if not answer.strip() or len(answer.strip()) < 10 or "No answer" in answer:
             try:
                 web_results = duckduckgo_tool.run(query)
                 logger.debug(f"Fallback to DuckDuckGo: {web_results}")
-                return {"answer": web_results, "sources": "DuckDuckGo Search (fallback)"}
+                return {
+                    "answer": web_results,
+                    "sources": "🔗 DuckDuckGo (fallback)",
+                }
             except Exception as e:
                 logger.error(f"DuckDuckGo fallback failed: {e}")
-                return {"answer": answer.strip(), "sources": sources.strip() or "No sources"}
+                return {
+                    "answer": answer.strip(),
+                    "sources": combined_sources or "No sources",
+                }
 
-        return {"answer": answer.strip(), "sources": sources.strip() or "—"}
+        return {
+            "answer": answer.strip(),
+            "sources": combined_sources or "—",
+        }
 
     except Exception as e:
         error_msg = str(e)
         logger.error(f"Unexpected error in process_query: {error_msg}")
-        # Handle agent stop/timeout conditions gracefully
-        if ("iteration limit" in error_msg.lower()) or ("time limit" in error_msg.lower()):
+
+        # Timeout / iteration fallback
+        if "iteration limit" in error_msg.lower() or "time limit" in error_msg.lower():
             try:
                 web_results = duckduckgo_tool.run(query)
-                logger.debug(f"Timeout fallback to DuckDuckGo: {web_results}")
-                return {"answer": web_results, "sources": "DuckDuckGo Search (timeout fallback)"}
+                return {
+                    "answer": web_results,
+                    "sources": "🔗 DuckDuckGo (timeout fallback)",
+                }
             except Exception as e:
                 logger.error(f"DuckDuckGo timeout fallback failed: {e}")
-                return {"answer": "The agent timed out and the fallback also failed.", "sources": "—"}
+                return {
+                    "answer": "The agent timed out and the fallback also failed.",
+                    "sources": "—",
+                }
 
-        # Any other unexpected errors
-        return {"answer": f"Unexpected error: {error_msg}", "sources": "No sources due to error."}
+        return {
+            "answer": f"Unexpected error: {error_msg}",
+            "sources": "No sources due to error.",
+        }

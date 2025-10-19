@@ -64,7 +64,7 @@ for travelers in Tasmania. You have access to the following tools:
    - Prefer RAGTool results for Tasmania travel facts.
    - Combine DuckDuckGoSearch or Weather tools only if RAGTool data is insufficient.
    - Never call multiple weather tools in one chain.
-   - Cite all sources (PDF names, URLs, or APIs) at the end.
+   - Cite all sources (PDF names, URLs, tools or APIs) at the end.
 
 ---
 
